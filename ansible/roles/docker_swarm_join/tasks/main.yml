@@ -1,0 +1,26 @@
+---
+- name: Query current Docker Swarm local node state
+  ansible.builtin.command:
+    cmd: docker info --format '{{ '{{' }}.Swarm.LocalNodeState{{ '}}' }}'
+  register: docker_swarm_join_state
+  changed_when: false
+
+- name: Join node to Docker Swarm
+  ansible.builtin.command:
+    cmd: >-
+      docker swarm join
+      --token {{ swarm_join_token }}
+      --advertise-addr {{ private_ip }}
+      {{ swarm_leader_ip }}:{{ swarm_port }}
+  vars:
+    swarm_leader_host: "{{ groups['swarm_managers'][0] }}"
+    swarm_leader_ip: "{{ hostvars[swarm_leader_host]['docker_swarm_init_leader_private_ip'] }}"
+    swarm_join_token: >-
+      {{
+        hostvars[swarm_leader_host]['docker_swarm_init_manager_token']
+        if (swarm_role | default('worker')) == 'manager'
+        else hostvars[swarm_leader_host]['docker_swarm_init_worker_token']
+      }}
+  when: docker_swarm_join_state.stdout != 'active'
+  changed_when: true
+  no_log: true

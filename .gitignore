@@ -1,2 +1,4 @@
 .ssh/
 dev-vps.txt
+ansible/inventory.ini
+*.retry

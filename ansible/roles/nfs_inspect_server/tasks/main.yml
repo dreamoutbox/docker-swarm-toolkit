@@ -1,0 +1,72 @@
+---
+- name: Gather systemd service facts on NFS server
+  ansible.builtin.service_facts:
+
+- name: Query /etc/nfs.conf version settings
+  ansible.builtin.command:
+    cmd: "nfsconf --get nfsd {{ item }}"
+  loop:
+    - vers3
+    - vers4
+    - vers4.1
+  register: nfs_inspect_server_vers_checks
+  changed_when: false
+  failed_when: false
+
+- name: Stat NFS export directory
+  ansible.builtin.stat:
+    path: "{{ nfs_export_path }}"
+  register: nfs_inspect_server_dir_stat
+
+- name: Query active NFS exports
+  ansible.builtin.command:
+    cmd: exportfs -v
+  register: nfs_inspect_server_active_exports
+  changed_when: false
+
+- name: Check TCP port 2049 listening socket
+  ansible.builtin.command:
+    cmd: "ss -tlnH 'sport = :{{ nfs_port }}'"
+  register: nfs_inspect_server_listen
+  changed_when: false
+
+- name: Check UFW status
+  ansible.builtin.command:
+    cmd: ufw status
+  register: nfs_inspect_server_ufw
+  changed_when: false
+  failed_when: false
+
+- name: Print NFS server inspection summary
+  ansible.builtin.debug:
+    msg:
+      - >-
+        Service nfs-kernel-server:
+        {{ ansible_facts.services['nfs-kernel-server.service'].state | default('missing') }}
+      - >-
+        NFS versions:
+        vers3={{ nfs_inspect_server_vers_checks.results[0].stdout | default('unset') }},
+        vers4={{ nfs_inspect_server_vers_checks.results[1].stdout | default('unset') }},
+        vers4.1={{ nfs_inspect_server_vers_checks.results[2].stdout | default('unset') }}
+      - >-
+        Export dir {{ nfs_export_path }}:
+        owner={{ nfs_inspect_server_dir_stat.stat.pw_name | default('missing') }}:{{ nfs_inspect_server_dir_stat.stat.gr_name | default('missing') }}
+      - "Active exports: {{ nfs_inspect_server_active_exports.stdout_lines }}"
+      - "Port {{ nfs_port }}/tcp: {{ nfs_inspect_server_listen.stdout_lines }}"
+      - "UFW: {{ nfs_inspect_server_ufw.stdout_lines | default(['not installed']) }}"
+
+- name: Assert NFS server health and security invariants
+  ansible.builtin.assert:
+    that:
+      - (ansible_facts.services['nfs-kernel-server.service'].state | default('')) == 'running'
+      - nfs_inspect_server_vers_checks.results[0].stdout == 'n'
+      - nfs_inspect_server_vers_checks.results[1].stdout == 'y'
+      - nfs_inspect_server_vers_checks.results[2].stdout == 'y'
+      - nfs_inspect_server_dir_stat.stat.exists
+      - nfs_inspect_server_dir_stat.stat.isdir
+      - nfs_inspect_server_dir_stat.stat.pw_name == nfs_export_owner
+      - nfs_inspect_server_dir_stat.stat.gr_name == nfs_export_group
+      - nfs_export_path in nfs_inspect_server_active_exports.stdout
+      - "'no_root_squash' not in nfs_inspect_server_active_exports.stdout"
+      - nfs_inspect_server_listen.stdout | length > 0
+    fail_msg: "NFS server inspection failed on {{ inventory_hostname }}."

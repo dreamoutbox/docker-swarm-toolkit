@@ -1,0 +1,7 @@
+---
+- name: Run Docker Swarm health and overlay smoke test
+  hosts: swarm_managers[0]
+  gather_facts: true
+  become: "{{ (ansible_user | default('root')) != 'root' }}"
+  roles:
+    - role: docker_swarm_test

@@ -1,0 +1,7 @@
+---
+- name: Run end-to-end Docker Swarm NFSv4.1 test
+  hosts: swarm_managers[0]
+  gather_facts: true
+  become: "{{ (ansible_user | default('root')) != 'root' }}"
+  roles:
+    - role: nfs_test

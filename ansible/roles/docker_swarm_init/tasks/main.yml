@@ -1,0 +1,33 @@
+---
+- name: Query current Docker Swarm local node state
+  ansible.builtin.command:
+    cmd: docker info --format '{{ '{{' }}.Swarm.LocalNodeState{{ '}}' }}'
+  register: docker_swarm_init_state
+  changed_when: false
+
+- name: Initialize Docker Swarm on primary manager
+  ansible.builtin.command:
+    cmd: "docker swarm init --advertise-addr {{ private_ip }}"
+  when: docker_swarm_init_state.stdout != 'active'
+  changed_when: true
+
+- name: Retrieve Swarm manager join token
+  ansible.builtin.command:
+    cmd: docker swarm join-token -q manager
+  register: docker_swarm_init_manager_token_cmd
+  changed_when: false
+  no_log: true
+
+- name: Retrieve Swarm worker join token
+  ansible.builtin.command:
+    cmd: docker swarm join-token -q worker
+  register: docker_swarm_init_worker_token_cmd
+  changed_when: false
+  no_log: true
+
+- name: Store Swarm leader facts for peer nodes
+  ansible.builtin.set_fact:
+    docker_swarm_init_leader_private_ip: "{{ private_ip }}"
+    docker_swarm_init_manager_token: "{{ docker_swarm_init_manager_token_cmd.stdout | trim }}"
+    docker_swarm_init_worker_token: "{{ docker_swarm_init_worker_token_cmd.stdout | trim }}"
+  no_log: true

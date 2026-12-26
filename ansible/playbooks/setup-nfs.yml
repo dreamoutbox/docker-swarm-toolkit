@@ -1,0 +1,14 @@
+---
+- name: Configure NFSv4.1 server
+  hosts: nfs_server
+  gather_facts: false
+  become: "{{ (ansible_user | default('root')) != 'root' }}"
+  roles:
+    - role: nfs_server
+
+- name: Install NFS client support on all cluster nodes
+  hosts: swarm_nodes
+  gather_facts: false
+  become: "{{ (ansible_user | default('root')) != 'root' }}"
+  roles:
+    - role: nfs_client

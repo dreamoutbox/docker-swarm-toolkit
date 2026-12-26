@@ -57,3 +57,14 @@ readonly NFS_TEST_IMAGE="alpine:3"
 readonly NFS_TEST_MOUNT_PATH="/mnt/nfs-test"
 readonly TASK_STATE_COMPLETE="Complete"
 readonly TASK_STATE_FAILED="Failed"
+
+readonly UV_INSTALL_URL="https://astral.sh/uv/install.sh"
+readonly ANSIBLE_CORE_PACKAGE="ansible-core"
+readonly ANSIBLE_LINT_PACKAGE="ansible-lint"
+readonly ANSIBLE_REQUIREMENTS_FILE="ansible/requirements.yml"
+readonly DEFAULT_ANSIBLE_INVENTORY="ansible/inventory.ini"
+readonly ANSIBLE_REQUIRED_COLLECTIONS=(
+  "community.docker"
+  "ansible.posix"
+  "community.general"
+)

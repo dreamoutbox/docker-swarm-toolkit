@@ -1,0 +1,55 @@
+---
+- name: Resolve NFS server private IP
+  ansible.builtin.set_fact:
+    nfs_inspect_client_server_ip: >-
+      {{
+        nfs_server_private_ip
+        if (nfs_server_private_ip is defined and (nfs_server_private_ip | length > 0))
+        else hostvars[groups['nfs_server'][0]]['private_ip']
+      }}
+
+- name: Check /sbin/mount.nfs helper exists
+  ansible.builtin.stat:
+    path: /sbin/mount.nfs
+  register: nfs_inspect_client_mount_stat
+
+- name: Assert /sbin/mount.nfs is installed and executable
+  ansible.builtin.assert:
+    that:
+      - nfs_inspect_client_mount_stat.stat.exists
+      - nfs_inspect_client_mount_stat.stat.executable
+    fail_msg: "nfs-common (/sbin/mount.nfs) is missing on {{ inventory_hostname }}."
+
+- name: Verify TCP connectivity to NFS server port 2049
+  ansible.builtin.wait_for:
+    host: "{{ nfs_inspect_client_server_ip }}"
+    port: "{{ nfs_port }}"
+    state: started
+    timeout: "{{ smoke_http_timeout }}"
+
+- name: Query active NFS mounts
+  ansible.builtin.command:
+    cmd: findmnt -t nfs,nfs4 -o TARGET,SOURCE,FSTYPE,OPTIONS
+  register: nfs_inspect_client_mounts
+  changed_when: false
+  failed_when: false
+
+- name: Query local Docker volumes
+  ansible.builtin.command:
+    cmd: docker volume ls --filter driver=local --format '{{ '{{' }}.Name{{ '}}' }}'
+  register: nfs_inspect_client_docker_volumes
+  changed_when: false
+  failed_when: false
+
+- name: Print NFS client inspection summary
+  ansible.builtin.debug:
+    msg:
+      - "Client {{ inventory_hostname }} -> {{ nfs_inspect_client_server_ip }}:{{ nfs_port }} reachable: OK"
+      - "Active NFS mounts: {{ nfs_inspect_client_mounts.stdout_lines if (nfs_inspect_client_mounts.stdout_lines | length > 0) else ['(none)'] }}"
+      - >-
+        Local Docker volumes:
+        {{
+          nfs_inspect_client_docker_volumes.stdout_lines
+          if (nfs_inspect_client_docker_volumes.stdout_lines | length > 0)
+          else ['(none)']
+        }}

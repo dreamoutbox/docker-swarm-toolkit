@@ -1,0 +1,35 @@
+---
+- name: Install Docker on all Swarm nodes
+  hosts: swarm_nodes
+  gather_facts: false
+  become: "{{ (ansible_user | default('root')) != 'root' }}"
+  roles:
+    - role: docker_install
+
+- name: Initialize Docker Swarm on primary manager
+  hosts: swarm_managers[0]
+  gather_facts: false
+  become: "{{ (ansible_user | default('root')) != 'root' }}"
+  roles:
+    - role: docker_swarm_init
+
+- name: Join secondary managers to Docker Swarm
+  hosts: swarm_managers[1:]
+  gather_facts: false
+  become: "{{ (ansible_user | default('root')) != 'root' }}"
+  roles:
+    - role: docker_swarm_join
+
+- name: Join workers to Docker Swarm
+  hosts: swarm_workers
+  gather_facts: false
+  become: "{{ (ansible_user | default('root')) != 'root' }}"
+  roles:
+    - role: docker_swarm_join
+
+- name: Verify Docker Swarm cluster membership
+  hosts: swarm_managers[0]
+  gather_facts: false
+  become: "{{ (ansible_user | default('root')) != 'root' }}"
+  roles:
+    - role: docker_swarm_verify

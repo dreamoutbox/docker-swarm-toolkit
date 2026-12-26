@@ -1,0 +1,126 @@
+---
+- name: Check Swarm node state on manager
+  ansible.builtin.command:
+    cmd: docker info --format '{{ '{{' }}.Swarm.LocalNodeState{{ '}}' }}'
+  register: docker_swarm_test_state
+  changed_when: false
+
+- name: Assert manager is in an active Swarm
+  ansible.builtin.assert:
+    that:
+      - docker_swarm_test_state.stdout == 'active'
+    fail_msg: "Node {{ inventory_hostname }} is not in an active swarm (state: '{{ docker_swarm_test_state.stdout }}')."
+
+- name: Query Swarm nodes health and manager quorum
+  ansible.builtin.command:
+    cmd: >-
+      docker node ls --format
+      '{{ '{{' }}.ID{{ '}}' }}|{{ '{{' }}.Hostname{{ '}}' }}|{{ '{{' }}.Status{{ '}}' }}|{{ '{{' }}.Availability{{ '}}' }}|{{ '{{' }}.ManagerStatus{{ '}}' }}'
+  register: docker_swarm_test_node_ls_raw
+  changed_when: false
+
+- name: Parse Swarm node rows
+  ansible.builtin.set_fact:
+    docker_swarm_test_node_rows: "{{ docker_swarm_test_node_ls_raw.stdout_lines | reject('equalto', '') | map('split', '|') | list }}"
+
+- name: Validate every node is Ready and Active and no manager is Unreachable
+  ansible.builtin.assert:
+    that:
+      - docker_swarm_test_node_rows | length >= (expected_nodes | int)
+      - docker_swarm_test_node_rows | selectattr('2', 'ne', 'Ready') | list | length == 0
+      - docker_swarm_test_node_rows | selectattr('3', 'ne', 'Active') | list | length == 0
+      - docker_swarm_test_node_rows | selectattr('4', 'equalto', 'Unreachable') | list | length == 0
+      - docker_swarm_test_node_rows | selectattr('4', 'equalto', 'Leader') | list | length == 1
+    fail_msg: "Swarm node health check failed. Rows: {{ docker_swarm_test_node_rows }}"
+
+- name: Generate unique smoke-test resource names
+  ansible.builtin.set_fact:
+    docker_swarm_test_run_id: "{{ ansible_date_time.epoch }}-{{ 99999 | random }}"
+    docker_swarm_test_ready_nodes: "{{ docker_swarm_test_node_rows | length | int }}"
+
+- name: Set smoke network and service names
+  ansible.builtin.set_fact:
+    docker_swarm_test_network: "swarm-smoke-net-{{ docker_swarm_test_run_id }}"
+    docker_swarm_test_service: "swarm-smoke-svc-{{ docker_swarm_test_run_id }}"
+
+- name: Run overlay network and routing smoke test with guaranteed cleanup
+  block:
+    - name: Create temporary attachable overlay network
+      ansible.builtin.command:
+        cmd: "docker network create --driver overlay --attachable {{ docker_swarm_test_network }}"
+      changed_when: true
+
+    - name: Deploy global smoke-test service across all nodes
+      ansible.builtin.command:
+        cmd: >-
+          docker service create --detach
+          --name {{ docker_swarm_test_service }}
+          --mode global
+          --network {{ docker_swarm_test_network }}
+          {{ smoke_image }}
+      changed_when: true
+
+    - name: Wait for all global smoke-test tasks to reach Running
+      ansible.builtin.command:
+        cmd: >-
+          docker service ps --filter desired-state=running
+          --format '{{ '{{' }}.CurrentState{{ '}}' }}'
+          {{ docker_swarm_test_service }}
+      register: docker_swarm_test_ps
+      changed_when: false
+      retries: "{{ (smoke_timeout_seconds | int // 2) + 1 }}"
+      delay: 2
+      until: >-
+        (docker_swarm_test_ps.stdout_lines | select('match', '^Running') | list | length)
+        >= (docker_swarm_test_ready_nodes | int)
+
+    - name: Probe service VIP over overlay network
+      ansible.builtin.command:
+        cmd: >-
+          docker run --rm --network {{ docker_swarm_test_network }} {{ smoke_image }}
+          wget -qO /dev/null --timeout={{ smoke_http_timeout }}
+          http://{{ docker_swarm_test_service }}:{{ smoke_service_port }}
+      changed_when: false
+
+    - name: Resolve individual task IPs via tasks DNS
+      ansible.builtin.command:
+        cmd: >-
+          docker run --rm --network {{ docker_swarm_test_network }} {{ smoke_image }}
+          getent ahosts tasks.{{ docker_swarm_test_service }}
+      register: docker_swarm_test_ahosts
+      changed_when: false
+
+    - name: Extract unique task IPs
+      ansible.builtin.set_fact:
+        docker_swarm_test_task_ips: "{{ docker_swarm_test_ahosts.stdout_lines | map('split') | map('first') | unique | list }}"
+
+    - name: Assert tasks DNS returned an IP for every Ready node
+      ansible.builtin.assert:
+        that:
+          - docker_swarm_test_task_ips | length >= (docker_swarm_test_ready_nodes | int)
+        fail_msg: "Expected >= {{ docker_swarm_test_ready_nodes }} task IPs, got {{ docker_swarm_test_task_ips | length }}."
+
+    - name: Probe every individual task endpoint over overlay network
+      ansible.builtin.command:
+        cmd: >-
+          docker run --rm --network {{ docker_swarm_test_network }} {{ smoke_image }}
+          wget -qO /dev/null --timeout={{ smoke_http_timeout }}
+          http://{{ item }}:{{ smoke_service_port }}
+      loop: "{{ docker_swarm_test_task_ips }}"
+      changed_when: false
+  always:
+    - name: Remove temporary smoke service
+      ansible.builtin.command:
+        cmd: "docker service rm {{ docker_swarm_test_service }}"
+      failed_when: false
+      changed_when: true
+
+    - name: Remove temporary overlay network (with retry while endpoints detach)
+      ansible.builtin.command:
+        cmd: "docker network rm {{ docker_swarm_test_network }}"
+      register: docker_swarm_test_net_rm
+      retries: 10
+      delay: 2
+      until: docker_swarm_test_net_rm.rc == 0 or ('No such network' in (docker_swarm_test_net_rm.stderr | default('')))
+      failed_when: false
+      changed_when: docker_swarm_test_net_rm.rc == 0

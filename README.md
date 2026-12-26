@@ -113,6 +113,31 @@ Checks `nfs-kernel-server` status, `/etc/nfs.conf` (`vers3=n`, `vers4=y`, `vers4
 
 Deploys a temporary global Swarm service mounting the NFSv4.1 volume on every node, verifies every node can write and read all other nodes' marker files, verifies `root_squash` ownership on the NFS server, and cleans up all temporary resources on exit.
 
+## Ansible Control Environment
+
+Install Ansible globally on your control machine using `uv tool` (`ansible-core`, `ansible-lint`, and Galaxy collections `community.docker`, `ansible.posix`, `community.general`):
+
+```bash
+./setup-ansible.sh
+```
+
+Checks if `uv` is installed (installs it via `https://astral.sh/uv/install.sh` if missing), installs `ansible-core` and `ansible-lint` into `~/.local/bin`, installs Galaxy collections from [`ansible/requirements.yml`](ansible/requirements.yml) into `~/.ansible/collections`, and verifies all tools and collections. Pass `--upgrade` to refresh packages and collections. (A project-local `.venv` variant is preserved on branch `ansible-local-venv`.)
+
+### Running via `ansible/*-ansible.sh` Wrappers
+
+Copy the example inventory once (`ansible/inventory.ini` is gitignored), fill in your node IPs and SSH key, and run the wrappers (see [`ansible/README.md`](ansible/README.md) for the full guide):
+
+```bash
+cp ansible/inventory.example.ini ansible/inventory.ini
+# Edit ansible/inventory.ini with your node IPs and SSH key
+
+./ansible/setup-docker-swarm-ansible.sh
+./ansible/test-docker-swarm-ansible.sh --expected_nodes=3
+./ansible/setup-nfs-ansible.sh
+./ansible/inspect-nfs-ansible.sh
+./ansible/test-nfs-ansible.sh --expected_nodes=3
+```
+
 ## Examples
 
 - [`examples/nginx-nfs-browser/`](examples/nginx-nfs-browser/README.md) — Deploy a global Nginx stack serving the shared NFS directory listing over HTTP (`autoindex on`), add files to NFS, inspect stack services, and verify files across every node.
@@ -126,6 +151,8 @@ Each reusable function and stage lives in its own single-purpose script:
 - [`setup-nfs.sh`](setup-nfs.sh) — NFSv4.1 server and client setup orchestrator.
 - [`inspect-nfs.sh`](inspect-nfs.sh) — NFS health and configuration inspector across all nodes.
 - [`test-nfs.sh`](test-nfs.sh) — End-to-end Swarm NFS mount, cross-node R/W, and `root_squash` test.
+- [`setup-ansible.sh`](setup-ansible.sh) — Global Ansible + `uv tool` setup orchestrator.
+- `ansible/` — [`README.md`](ansible/README.md) tutorial, inventory-driven `*-ansible.sh` wrappers, playbooks (`ansible/playbooks/`), modular roles (`ansible/roles/`), Galaxy manifest ([`requirements.yml`](ansible/requirements.yml)), and [`inventory.example.ini`](ansible/inventory.example.ini).
 - `scripts/subs/docker-swarm/` — Standalone setup sub-stage scripts (one task per file):
   - [`install-docker.sh`](scripts/subs/docker-swarm/install-docker.sh)
   - [`init-swarm.sh`](scripts/subs/docker-swarm/init-swarm.sh)
@@ -151,6 +178,11 @@ Each reusable function and stage lives in its own single-purpose script:
   - [`run-nfs-probe-service.sh`](scripts/subs/nfs-test/run-nfs-probe-service.sh)
   - [`verify-root-squash.sh`](scripts/subs/nfs-test/verify-root-squash.sh)
   - [`cleanup-nfs-test.sh`](scripts/subs/nfs-test/cleanup-nfs-test.sh)
+- `scripts/subs/ansible/` — Standalone Ansible setup sub-stage scripts:
+  - [`install-uv.sh`](scripts/subs/ansible/install-uv.sh)
+  - [`install-ansible-tools.sh`](scripts/subs/ansible/install-ansible-tools.sh)
+  - [`install-collections.sh`](scripts/subs/ansible/install-collections.sh)
+  - [`verify-ansible.sh`](scripts/subs/ansible/verify-ansible.sh)
 - `scripts/shared/` — Reusable helper functions (one function per file) and [`constants.sh`](scripts/shared/constants.sh).
 - `tests/` — Unit and mocked-SSH integration tests:
   - [`tests/setup_docker_swarm_test.sh`](tests/setup_docker_swarm_test.sh)
@@ -159,6 +191,8 @@ Each reusable function and stage lives in its own single-purpose script:
   - [`tests/nfs_inspect_test.sh`](tests/nfs_inspect_test.sh)
   - [`tests/nfs_test_test.sh`](tests/nfs_test_test.sh)
   - [`tests/example_nginx_nfs_browser_test.sh`](tests/example_nginx_nfs_browser_test.sh)
+  - [`tests/setup_ansible_test.sh`](tests/setup_ansible_test.sh)
+  - [`tests/ansible_wrappers_test.sh`](tests/ansible_wrappers_test.sh)
 
 ## Testing
 
@@ -169,4 +203,6 @@ Each reusable function and stage lives in its own single-purpose script:
 ./tests/nfs_inspect_test.sh
 ./tests/nfs_test_test.sh
 ./tests/example_nginx_nfs_browser_test.sh
+./tests/setup_ansible_test.sh
+./tests/ansible_wrappers_test.sh
 ```

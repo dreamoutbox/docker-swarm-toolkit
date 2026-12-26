@@ -1,0 +1,10 @@
+---
+- name: List Docker Swarm nodes
+  ansible.builtin.command:
+    cmd: docker node ls
+  register: docker_swarm_verify_node_ls
+  changed_when: false
+
+- name: Print Docker Swarm cluster membership
+  ansible.builtin.debug:
+    msg: "{{ docker_swarm_verify_node_ls.stdout_lines }}"

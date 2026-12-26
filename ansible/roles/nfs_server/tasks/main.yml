@@ -1,0 +1,105 @@
+---
+- name: Install nfs-kernel-server package
+  ansible.builtin.apt:
+    name: nfs-kernel-server
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ensure NFS export directory exists with nobody:nogroup ownership
+  ansible.builtin.file:
+    path: "{{ nfs_export_path }}"
+    state: directory
+    owner: "{{ nfs_export_owner }}"
+    group: "{{ nfs_export_group }}"
+    mode: "0755"
+
+- name: Enforce NFSv4.1-only policy in /etc/nfs.conf
+  community.general.ini_file:
+    path: /etc/nfs.conf
+    section: nfsd
+    option: "{{ item.option }}"
+    value: "{{ item.value }}"
+    no_extra_spaces: true
+    mode: "0644"
+  loop:
+    - { option: "vers3", value: "n" }
+    - { option: "vers4", value: "y" }
+    - { option: "vers4.1", value: "y" }
+  notify: Restart nfs-kernel-server
+
+- name: Ensure /etc/exports.d directory exists
+  ansible.builtin.file:
+    path: /etc/exports.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write managed NFS exports file
+  ansible.builtin.template:
+    src: docker-swarm.exports.j2
+    dest: "{{ nfs_exports_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload NFS exports and restart nfs-kernel-server
+
+- name: Flush handlers to apply NFS configuration and exports
+  ansible.builtin.meta: flush_handlers
+
+- name: Ensure nfs-kernel-server service is enabled and running
+  ansible.builtin.systemd_service:
+    name: nfs-kernel-server
+    enabled: true
+    state: started
+
+- name: Check whether UFW is installed and active
+  ansible.builtin.command:
+    cmd: ufw status
+  register: nfs_server_ufw_status
+  changed_when: false
+  failed_when: false
+
+- name: Configure UFW rules for NFSv4.1 when UFW is already active
+  when:
+    - nfs_server_ufw_status.rc == 0
+    - "'Status: active' in nfs_server_ufw_status.stdout"
+  block:
+    - name: Detect VPC network interface for NFS server private IP
+      ansible.builtin.command:
+        cmd: "ip -o addr show to {{ private_ip }}"
+      register: nfs_server_ip_addr_show
+      changed_when: false
+      when: nfs_vpc_interface | length == 0
+
+    - name: Set effective VPC interface and allowed sources
+      ansible.builtin.set_fact:
+        nfs_server_effective_vpc_interface: >-
+          {{
+            nfs_vpc_interface
+            if (nfs_vpc_interface | length > 0)
+            else ((nfs_server_ip_addr_show.stdout_lines | first | default('')).split()[1] | default(''))
+          }}
+        nfs_server_ufw_sources: >-
+          {{
+            [nfs_allowed_cidr]
+            if (nfs_allowed_cidr | length > 0)
+            else (groups['swarm_nodes'] | map('extract', hostvars, 'private_ip') | list)
+          }}
+
+    - name: Assert VPC interface was detected
+      ansible.builtin.assert:
+        that:
+          - nfs_server_effective_vpc_interface | length > 0
+        fail_msg: "Could not detect VPC interface for {{ private_ip }}. Pass -e nfs_vpc_interface=<iface>."
+
+    - name: Allow NFSv4.1 TCP port on VPC interface for allowed sources
+      community.general.ufw:
+        rule: allow
+        direction: in
+        interface: "{{ nfs_server_effective_vpc_interface }}"
+        from_ip: "{{ item }}"
+        port: "{{ nfs_port | string }}"
+        proto: tcp
+      loop: "{{ nfs_server_ufw_sources }}"

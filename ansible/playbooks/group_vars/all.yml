@@ -1,0 +1,23 @@
+---
+docker_install_url: "https://get.docker.com"
+swarm_port: 2377
+
+smoke_image: "nginx:alpine"
+smoke_timeout_seconds: 60
+smoke_service_port: 80
+smoke_http_timeout: 5
+expected_nodes: 1
+
+nfs_export_path: "/srv/nfs/docker-data"
+nfs_exports_file: "/etc/exports.d/docker-swarm.exports"
+nfs_export_options: "rw,sync,no_subtree_check,root_squash,sec=sys"
+nfs_mount_options: "rw,nfsvers=4.1,hard,sec=sys,noatime"
+nfs_export_owner: "nobody"
+nfs_export_group: "nogroup"
+nfs_port: 2049
+nfs_allowed_cidr: ""
+nfs_vpc_interface: ""
+
+nfs_test_image: "alpine:3"
+nfs_test_mount_path: "/mnt/nfs-test"
+nfs_test_timeout_seconds: 60

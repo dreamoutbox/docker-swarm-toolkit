@@ -1,0 +1,11 @@
+---
+- name: Reload NFS exports and restart nfs-kernel-server
+  ansible.builtin.command:
+    cmd: exportfs -arv
+  changed_when: true
+  notify: Restart nfs-kernel-server
+
+- name: Restart nfs-kernel-server
+  ansible.builtin.systemd_service:
+    name: nfs-kernel-server
+    state: restarted

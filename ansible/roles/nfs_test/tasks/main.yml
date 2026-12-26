@@ -1,0 +1,162 @@
+---
+- name: Resolve NFS server host and private IP
+  ansible.builtin.set_fact:
+    nfs_test_server_host: "{{ groups['nfs_server'][0] | default(inventory_hostname) }}"
+    nfs_test_server_ip: >-
+      {{
+        nfs_server_private_ip
+        if (nfs_server_private_ip is defined and (nfs_server_private_ip | length > 0))
+        else hostvars[groups['nfs_server'][0]]['private_ip']
+      }}
+
+- name: Query Swarm nodes health before NFS test
+  ansible.builtin.command:
+    cmd: >-
+      docker node ls --format
+      '{{ '{{' }}.ID{{ '}}' }}|{{ '{{' }}.Hostname{{ '}}' }}|{{ '{{' }}.Status{{ '}}' }}|{{ '{{' }}.Availability{{ '}}' }}|{{ '{{' }}.ManagerStatus{{ '}}' }}'
+  register: nfs_test_node_ls_raw
+  changed_when: false
+
+- name: Parse Swarm node rows
+  ansible.builtin.set_fact:
+    nfs_test_node_rows: "{{ nfs_test_node_ls_raw.stdout_lines | reject('equalto', '') | map('split', '|') | list }}"
+
+- name: Assert Swarm cluster is healthy before NFS probe
+  ansible.builtin.assert:
+    that:
+      - nfs_test_node_rows | length >= (expected_nodes | int)
+      - nfs_test_node_rows | selectattr('2', 'ne', 'Ready') | list | length == 0
+      - nfs_test_node_rows | selectattr('3', 'ne', 'Active') | list | length == 0
+      - nfs_test_node_rows | selectattr('4', 'equalto', 'Leader') | list | length == 1
+    fail_msg: "Swarm cluster not healthy before NFS test: {{ nfs_test_node_rows }}"
+
+- name: Generate unique NFS test identifiers
+  ansible.builtin.set_fact:
+    nfs_test_run_id: "nfs-test-{{ ansible_date_time.epoch }}-{{ 99999 | random }}"
+    nfs_test_ready_nodes: "{{ nfs_test_node_rows | length | int }}"
+
+- name: Set NFS test service, config, and mount spec
+  ansible.builtin.set_fact:
+    nfs_test_service: "nfs-test-svc-{{ nfs_test_run_id }}"
+    nfs_test_config: "nfs-test-cfg-{{ nfs_test_run_id }}"
+    nfs_test_probe_remote_path: "/tmp/{{ nfs_test_run_id }}-probe.sh"
+    nfs_test_mount_spec: >-
+      {{
+        [
+          'type=volume',
+          'target=' ~ nfs_test_mount_path,
+          'volume-nocopy=true',
+          'volume-driver=local',
+          'volume-opt=type=nfs',
+          '"volume-opt=o=addr=' ~ nfs_test_server_ip ~ ',' ~ nfs_mount_options ~ '"',
+          'volume-opt=device=:' ~ nfs_export_path
+        ] | join(',')
+      }}
+
+- name: Run cross-node NFSv4.1 probe and root_squash check with guaranteed cleanup
+  block:
+    - name: Copy container-probe.sh to manager
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../scripts/subs/nfs-test/container-probe.sh"
+        dest: "{{ nfs_test_probe_remote_path }}"
+        mode: "0555"
+
+    - name: Create Swarm config for NFS probe script
+      ansible.builtin.command:
+        cmd: "docker config create {{ nfs_test_config }} {{ nfs_test_probe_remote_path }}"
+      changed_when: true
+
+    - name: Deploy global NFSv4.1 probe service across all Swarm nodes
+      ansible.builtin.command:
+        argv:
+          - docker
+          - service
+          - create
+          - --detach
+          - --name
+          - "{{ nfs_test_service }}"
+          - --mode
+          - global
+          - --restart-condition
+          - none
+          - --hostname
+          - "{{ '{{' }}.Node.Hostname{{ '}}' }}"
+          - --config
+          - "source={{ nfs_test_config }},target=/usr/local/bin/probe.sh,mode=0555"
+          - --mount
+          - "{{ nfs_test_mount_spec }}"
+          - -e
+          - "NFS_MOUNT_PATH={{ nfs_test_mount_path }}"
+          - -e
+          - "RUN_ID={{ nfs_test_run_id }}"
+          - -e
+          - "EXPECTED_TASKS={{ nfs_test_ready_nodes }}"
+          - -e
+          - "TIMEOUT_SECONDS={{ nfs_test_timeout_seconds }}"
+          - "{{ nfs_test_image }}"
+          - /usr/local/bin/probe.sh
+      changed_when: true
+
+    - name: Wait for all NFS probe tasks to finish
+      ansible.builtin.command:
+        cmd: "docker service ps --format '{{ '{{' }}.CurrentState{{ '}}' }}' {{ nfs_test_service }}"
+      register: nfs_test_probe_ps
+      changed_when: false
+      retries: "{{ (nfs_test_timeout_seconds | int // 2) + 1 }}"
+      delay: 2
+      until: >-
+        (nfs_test_probe_ps.stdout_lines | select('match', '^Failed') | list | length) > 0
+        or (nfs_test_probe_ps.stdout_lines | select('match', '^Complete') | list | length) >= (nfs_test_ready_nodes | int)
+
+    - name: Assert all NFS probe tasks completed without failures
+      ansible.builtin.assert:
+        that:
+          - (nfs_test_probe_ps.stdout_lines | select('match', '^Failed') | list | length) == 0
+          - (nfs_test_probe_ps.stdout_lines | select('match', '^Complete') | list | length) >= (nfs_test_ready_nodes | int)
+        fail_msg: "NFS probe tasks did not all succeed: {{ nfs_test_probe_ps.stdout_lines }}"
+
+    - name: Find marker files written by containers on NFS server
+      ansible.builtin.find:
+        paths: "{{ nfs_export_path }}/{{ nfs_test_run_id }}"
+        patterns: "node-*.txt"
+      register: nfs_test_marker_files
+      delegate_to: "{{ nfs_test_server_host }}"
+
+    - name: Verify root_squash enforced on every marker file (no root UID/GID 0)
+      ansible.builtin.assert:
+        that:
+          - nfs_test_marker_files.files | length >= (nfs_test_ready_nodes | int)
+          - nfs_test_marker_files.files | selectattr('uid', 'equalto', 0) | list | length == 0
+          - nfs_test_marker_files.files | selectattr('gid', 'equalto', 0) | list | length == 0
+          - nfs_test_marker_files.files | selectattr('pw_name', 'ne', nfs_export_owner) | list | length == 0
+          - nfs_test_marker_files.files | selectattr('gr_name', 'ne', nfs_export_group) | list | length == 0
+        fail_msg: "root_squash verification failed on {{ nfs_test_server_host }}: {{ nfs_test_marker_files.files }}"
+  always:
+    - name: Remove temporary NFS probe service
+      ansible.builtin.command:
+        cmd: "docker service rm {{ nfs_test_service }}"
+      failed_when: false
+      changed_when: true
+
+    - name: Remove temporary NFS probe config (with retry)
+      ansible.builtin.command:
+        cmd: "docker config rm {{ nfs_test_config }}"
+      register: nfs_test_cfg_rm
+      retries: 10
+      delay: 2
+      until: nfs_test_cfg_rm.rc == 0 or ('No such config' in (nfs_test_cfg_rm.stderr | default('')))
+      failed_when: false
+      changed_when: nfs_test_cfg_rm.rc == 0
+
+    - name: Remove temporary probe script from manager
+      ansible.builtin.file:
+        path: "{{ nfs_test_probe_remote_path }}"
+        state: absent
+      failed_when: false
+
+    - name: Remove temporary NFS test marker directory on NFS server
+      ansible.builtin.file:
+        path: "{{ nfs_export_path }}/{{ nfs_test_run_id }}"
+        state: absent
+      delegate_to: "{{ nfs_test_server_host }}"
+      failed_when: false

@@ -1,0 +1,19 @@
+---
+- name: Install nfs-common package
+  ansible.builtin.apt:
+    name: nfs-common
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Check /sbin/mount.nfs helper exists
+  ansible.builtin.stat:
+    path: /sbin/mount.nfs
+  register: nfs_client_mount_stat
+
+- name: Assert /sbin/mount.nfs is executable
+  ansible.builtin.assert:
+    that:
+      - nfs_client_mount_stat.stat.exists
+      - nfs_client_mount_stat.stat.executable
+    fail_msg: "/sbin/mount.nfs not found or not executable on {{ inventory_hostname }}."

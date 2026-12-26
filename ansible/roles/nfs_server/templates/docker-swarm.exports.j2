@@ -1,0 +1,6 @@
+{% if nfs_allowed_cidr | length > 0 %}
+{{ nfs_export_path }} {{ nfs_allowed_cidr }}({{ nfs_export_options }})
+{% else %}
+{{ nfs_export_path }}{% for host in groups['swarm_nodes'] %} {{ hostvars[host]['private_ip'] }}({{ nfs_export_options }}){% endfor %}
+
+{% endif %}
