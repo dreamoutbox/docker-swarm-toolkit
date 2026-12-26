@@ -1,0 +1,33 @@
+version: "3.8"
+
+services:
+  nginx:
+    image: nginx:alpine
+    ports:
+      - "${NGINX_PORT:-8080}:80"
+    configs:
+      - source: nginx_autoindex_conf
+        target: /etc/nginx/conf.d/default.conf
+    volumes:
+      - type: volume
+        source: nfs-data
+        target: /usr/share/nginx/html
+        read_only: true
+        volume:
+          nocopy: true
+    deploy:
+      mode: global
+      restart_policy:
+        condition: on-failure
+
+configs:
+  nginx_autoindex_conf:
+    file: ./nginx.conf
+
+volumes:
+  nfs-data:
+    driver: local
+    driver_opts:
+      type: nfs
+      o: "addr=${NFS_SERVER_PRIVATE_IP},rw,nfsvers=4.1,hard,sec=sys,noatime"
+      device: ":${NFS_EXPORT_PATH:-/srv/nfs/docker-data}"

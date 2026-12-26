@@ -41,3 +41,19 @@ readonly SMOKE_HTTP_TIMEOUT=5
 readonly SMOKE_POLL_INTERVAL=2
 readonly SMOKE_CLEANUP_RETRIES=10
 readonly SMOKE_CLEANUP_RETRY_DELAY=2
+
+readonly DEFAULT_NFS_SERVER_NODE=1
+readonly DEFAULT_NFS_EXPORT_PATH="/srv/nfs/docker-data"
+readonly NFS_PORT=2049
+readonly NFS_EXPORTS_DIR="/etc/exports.d"
+readonly NFS_EXPORTS_FILE="/etc/exports.d/docker-swarm.exports"
+readonly NFS_EXPORT_OPTIONS="rw,sync,no_subtree_check,root_squash,sec=sys"
+readonly NFS_MOUNT_OPTIONS="rw,nfsvers=4.1,hard,sec=sys,noatime"
+readonly NFS_EXPORT_OWNER="nobody:nogroup"
+readonly NFS_SERVER_SERVICE="nfs-kernel-server"
+readonly NFS_SERVER_PACKAGE="nfs-kernel-server"
+readonly NFS_CLIENT_PACKAGE="nfs-common"
+readonly NFS_TEST_IMAGE="alpine:3"
+readonly NFS_TEST_MOUNT_PATH="/mnt/nfs-test"
+readonly TASK_STATE_COMPLETE="Complete"
+readonly TASK_STATE_FAILED="Failed"

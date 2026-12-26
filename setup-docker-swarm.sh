@@ -224,3 +224,4 @@ fi
   --ssh_user="$leader_ssh_user"
 
 log_info "Docker Swarm setup completed successfully."
+echo OK

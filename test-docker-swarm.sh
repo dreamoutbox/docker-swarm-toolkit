@@ -145,3 +145,13 @@ trap '"${SUBS_DIR}/cleanup-smoke-service.sh" --host="$host" --ssh_private_key="$
   --image="$image"
 
 log_info "Docker Swarm smoke test passed across ${ready_node_count} node(s)."
+
+trap - EXIT
+"${SUBS_DIR}/cleanup-smoke-service.sh" \
+  --host="$host" \
+  --ssh_private_key="$ssh_key" \
+  --ssh_user="$ssh_user" \
+  --network="$network_name" \
+  --service="$service_name"
+
+echo OK
